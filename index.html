@@ -2341,7 +2341,121 @@
       }
       return audioCtx;
     }
-// ... existing code ... -->
+
+    function playTone(freq, duration = 0.14, type = 'sine', vol = 0.15, delay = 0) {
+      if (!soundOn) return;
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const start = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(vol, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration + 0.02);
+    }
+
+    function playPop() {
+      playTone(540, 0.07, 'sine', 0.12);
+    }
+
+    function playCorrect() {
+      playTone(523.25, 0.12, 'triangle', 0.18, 0);
+      playTone(659.25, 0.12, 'triangle', 0.18, 0.09);
+      playTone(783.99, 0.22, 'triangle', 0.2, 0.18);
+    }
+
+    function playWrong() {
+      playTone(230, 0.16, 'sawtooth', 0.12, 0);
+      playTone(185, 0.22, 'sawtooth', 0.12, 0.13);
+    }
+
+    function toggleAudio() {
+      soundOn = !soundOn;
+      if (!soundOn) stopAllSpeech();
+      const icon = document.getElementById('audio-status-icon');
+      if (icon) icon.textContent = soundOn ? '🔊' : '🔇';
+      showToast(soundOn ? '🔊 Suara pelafalan & efek diaktifkan.' : '🔇 Suara dimatikan.');
+    }
+
+    function setWaveActive(waveIds, active) {
+      (waveIds || []).forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (active) el.classList.remove('hidden');
+        else el.classList.add('hidden');
+      });
+    }
+
+    function clearSyllableHighlights() {
+      activeSyllableTimers.forEach(t => clearTimeout(t));
+      activeSyllableTimers = [];
+      document.querySelectorAll('.syllable-chip').forEach(el => {
+        el.classList.remove('syllable-active');
+      });
+    }
+
+    function scheduleSyllableHighlights(syllables, speedFactor = 1) {
+      clearSyllableHighlights();
+      const chips = document.querySelectorAll('.syllable-chip');
+      if (!chips.length) return;
+      let elapsedMs = 40;
+      syllables.forEach((syl, idx) => {
+        const durMs = Math.round(((syl.dur || 0.28) * 1000) / Math.max(0.55, speedFactor));
+        const tOn = setTimeout(() => {
+          chips.forEach((c, i) => {
+            if (i === idx) c.classList.add('syllable-active');
+            else c.classList.remove('syllable-active');
+          });
+        }, elapsedMs);
+        activeSyllableTimers.push(tOn);
+        elapsedMs += durMs;
+      });
+      const tOff = setTimeout(() => clearSyllableHighlights(), elapsedMs + 140);
+      activeSyllableTimers.push(tOff);
+    }
+
+    function playSynthesizedPronunciation(vocabItem, rate = 0.9, waveIds = []) {
+      const syllables = getWordPhonetics(vocabItem);
+      const speedFactor = rate < 0.7 ? 0.72 : 1.0;
+      scheduleSyllableHighlights(syllables, speedFactor);
+      const ctx = getAudioCtx();
+      let totalMs = 350;
+      if (ctx) {
+        let cursor = ctx.currentTime + 0.03;
+        syllables.forEach(s => {
+          const d = (s.dur || 0.26) / speedFactor;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(s.pitch || 240, cursor);
+          gain.gain.setValueAtTime(0.14, cursor);
+          gain.gain.exponentialRampToValueAtTime(0.001, cursor + d);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(cursor);
+          osc.stop(cursor + d + 0.02);
+          cursor += d + 0.04;
+        });
+        totalMs = Math.round((cursor - ctx.currentTime) * 1000) + 80;
+      }
+      setTimeout(() => setWaveActive(waveIds, false), totalMs);
+    }
+
+    function speakVocabById(id, rate = 0.9, extraWaveId = null) {
+      const item = getAllVocabItems().find(v => v.id === id);
+      if (item) speakArabic(item.arabic, rate, extraWaveId);
+    }
+
+    function speakExampleById(id) {
+      const item = getAllVocabItems().find(v => v.id === id);
+      if (item) speakArabic(item.exampleAr, 0.88);
+    }
+
     function playFluentArabicAudioStream(text, rate, vocabItem, waveIds, sessionId, onAllStreamsFailed) {
       const syllables = getWordPhonetics(vocabItem);
       const speedFactor = rate < 0.7 ? 0.74 : 0.96;
@@ -2918,6 +3032,29 @@
     }
 
     function renderGhinaModalContent() {
+      const modal = document.getElementById('ghina-modal');
+      if (!modal) return;
+      let studioBox = document.getElementById('ghina-studio-wrapper');
+      if (!studioBox) {
+        studioBox = document.createElement('div');
+        studioBox.id = 'ghina-studio-wrapper';
+        studioBox.className = 'w-full max-w-4xl rounded-3xl bg-white text-slate-800 p-4 sm:p-6 shadow-2xl border-2 border-amber-300';
+        studioBox.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-700">🎼 Buku Lirik &amp; Melodi Interaktif</span>
+              <h3 class="text-base sm:text-lg font-black text-slate-900">Senandung Mufrodat Bahasa Arab</h3>
+            </div>
+            <div id="ghina-song-tabs" class="flex flex-wrap gap-1.5"></div>
+          </div>
+          <div id="ghina-song-body" class="space-y-3"></div>
+        `;
+        const seatsEl = document.getElementById('cinema-seats');
+        if (seatsEl && seatsEl.parentElement) {
+          seatsEl.parentElement.insertBefore(studioBox, seatsEl);
+        }
+      }
+
       const tabsEl = document.getElementById('ghina-song-tabs');
       const bodyEl = document.getElementById('ghina-song-body');
       if (!tabsEl || !bodyEl) return;
@@ -3945,7 +4082,24 @@
     function openFighterGame() {
       playPop();
       stopAllSpeech();
-      const overlay = document.getElementById('fighter-overlay');
+      let overlay = document.getElementById('fighter-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'fighter-overlay';
+        overlay.className = 'fixed inset-0 z-[90] hidden flex-col bg-slate-950';
+        overlay.innerHTML = `
+          <div class="h-12 shrink-0 flex items-center justify-between px-4 bg-slate-900 border-b border-slate-700">
+            <div class="flex items-center gap-2">
+              <span class="text-xl">🥊</span>
+              <span class="text-sm font-extrabold text-yellow-300">Quiz Fighters &mdash; Arena Mufrodat Bahasa Arab</span>
+            </div>
+            <button onclick="closeFighterGame()" class="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm">✕ Tutup Game</button>
+          </div>
+          <div id="fighter-holder" class="flex-1 min-h-0 w-full"></div>
+        `;
+        document.body.appendChild(overlay);
+      }
+
       const holder = document.getElementById('fighter-holder');
       overlay.classList.remove('hidden');
       overlay.classList.add('flex');
@@ -3990,9 +4144,12 @@
       }
       fighterEngine = null;
       const overlay = document.getElementById('fighter-overlay');
-      overlay.classList.add('hidden');
-      overlay.classList.remove('flex');
-      document.getElementById('fighter-holder').innerHTML = '';
+      if (overlay) {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+      }
+      const holder = document.getElementById('fighter-holder');
+      if (holder) holder.innerHTML = '';
     }
 
     function startFighterMatch() {
@@ -4135,7 +4292,6 @@
         const w = canvas.width;
         const h = canvas.height;
 
-        // Latar Belakang Arena
         const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
         bgGrad.addColorStop(0, '#0F172A');
         bgGrad.addColorStop(0.55, '#1E1B4B');
@@ -4143,7 +4299,6 @@
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, w, h);
 
-        // Lantai Arena
         const arenaY = h * 0.44;
         ctx.fillStyle = '#1E293B';
         ctx.beginPath();
@@ -4153,11 +4308,9 @@
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Health Bars
         const barW = Math.min(240, w * 0.36);
         const topY = 22;
 
-        // Bar Pemain
         ctx.fillStyle = '#334155';
         ctx.fillRect(24, topY, barW, 18);
         ctx.fillStyle = '#10B981';
@@ -4167,7 +4320,6 @@
         ctx.textAlign = 'left';
         ctx.fillText(`${studentName || 'Santri MI'} (${state.pHp}%)`, 24, topY - 6);
 
-        // Bar Lawan
         ctx.fillStyle = '#334155';
         ctx.fillRect(w - 24 - barW, topY, barW, 18);
         ctx.fillStyle = '#F43F5E';
@@ -4175,7 +4327,6 @@
         ctx.textAlign = 'right';
         ctx.fillText(`Penjaga Mufrodat (${state.eHp}%)`, w - 24, topY - 6);
 
-        // Animasi Dash & Hurt
         state.pDash = Math.max(0, state.pDash - 0.06);
         state.eDash = Math.max(0, state.eDash - 0.06);
         state.pHurt = Math.max(0, state.pHurt - 0.05);
@@ -4184,7 +4335,6 @@
         const pX = w * 0.28 + Math.sin(state.pDash * Math.PI) * (w * 0.32);
         const eX = w * 0.72 - Math.sin(state.eDash * Math.PI) * (w * 0.32);
 
-        // Karakter Pemain
         ctx.save();
         ctx.translate(pX, arenaY);
         if (state.pHurt > 0) ctx.translate(Math.sin(state.pHurt * 30) * 6, 0);
@@ -4198,7 +4348,6 @@
         ctx.fillText('🧕', 0, 2);
         ctx.restore();
 
-        // Karakter Lawan
         ctx.save();
         ctx.translate(eX, arenaY);
         if (state.eHurt > 0) ctx.translate(Math.sin(state.eHurt * 30) * 6, 0);
@@ -4212,7 +4361,6 @@
         ctx.fillText('🤖', 0, 2);
         ctx.restore();
 
-        // Partikel
         state.particles.forEach(p => {
           p.x += p.vx;
           p.y += p.vy;
@@ -4226,7 +4374,6 @@
         state.particles = state.particles.filter(p => p.life > 0);
         ctx.globalAlpha = 1;
 
-        // Floating Texts
         state.floatingTexts.forEach(ft => {
           ft.y -= 1.2;
           ft.life -= 0.025;
